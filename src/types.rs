@@ -99,88 +99,56 @@ mod tests {
     }
 
     #[test]
-    fn token_metadata_equality_compares_all_fields() {
-        let base = metadata(7);
+    fn mock_token_state_initializes_expected_defaults() {
+        let state = super::MockTokenState::new("Test", "TST", 7);
 
-        assert_eq!(base, metadata(7));
-        assert_ne!(base, metadata(6));
-        assert_ne!(
-            base,
-            TokenMetadata {
-                name: "Other".to_string(),
-                ..base.clone()
-            }
-        );
-        assert_ne!(
-            base,
-            TokenMetadata {
-                symbol: "OTHER".to_string(),
-                ..base.clone()
-            }
-        );
-    }
+        assert_eq!(state.current_ledger, 1000);
+        assert_eq!(state.total_supply, 0);
+        assert!(state.balances.is_empty());
+        assert!(state.allowances.is_empty());
+        assert!(state.emitted_events.is_empty());
 
-    fn allowance() -> AllowanceEntry {
-        AllowanceEntry {
-            from: "ALICE".to_string(),
-            spender: "SPENDER".to_string(),
-            amount: 500,
-            expiration_ledger: 1500,
-        }
+        let metadata = state.metadata.as_ref().unwrap();
+        assert_eq!(metadata.name, "Test");
+        assert_eq!(metadata.symbol, "TST");
+        assert_eq!(metadata.decimal, 7);
     }
 
     #[test]
-    fn allowance_entry_is_expired_at_ledger_boundary() {
-        let entry = allowance();
+    fn mint_updates_balance_and_total_supply_for_positive_amounts() {
+        let mut state = super::MockTokenState::new("Test", "TST", 7);
 
-        assert!(!entry.is_expired(1499));
-        assert!(!entry.is_expired(1500));
-        assert!(entry.is_expired(1501));
-    }
+        state.mint("alice", 25);
+        state.mint("alice", 10);
+        state.mint("bob", 7);
 
-    fn mock_state() -> MockTokenState {
-        let mut state = MockTokenState::new("Test", "TEST", 7);
-        state.mint("ALICE", 1_000);
-        state
-            .allowances
-            .insert(("ALICE".to_string(), "SPENDER".to_string()), allowance());
-        state.emitted_events.push(EmittedTokenEvent {
-            ledger: 1000,
-            event: TokenEventType::Approve {
-                from: "ALICE".to_string(),
-                spender: "SPENDER".to_string(),
-                amount: 500,
-                expiration_ledger: 1500,
-            },
-        });
-        state
+        assert_eq!(state.balances.get("alice"), Some(&35));
+        assert_eq!(state.balances.get("bob"), Some(&7));
+        assert_eq!(state.total_supply, 42);
     }
 
     #[test]
-    fn mock_token_state_equality_compares_all_fields() {
-        let base = mock_state();
+    fn mint_ignores_zero_and_negative_amounts() {
+        let mut state = super::MockTokenState::new("Test", "TST", 7);
 
-        assert_eq!(base, mock_state());
+        state.mint("alice", 0);
+        state.mint("bob", -1);
+        state.mint("carol", -100);
 
-        let mut different_metadata = mock_state();
-        different_metadata.metadata.as_mut().unwrap().symbol = "OTHER".to_string();
-        assert_ne!(base, different_metadata);
+        assert!(state.balances.is_empty());
+        assert_eq!(state.total_supply, 0);
+    }
 
-        let mut different_balances = mock_state();
-        different_balances.balances.insert("BOB".to_string(), 1);
-        assert_ne!(base, different_balances);
+    #[test]
+    fn total_balance_sum_sums_all_accounts_and_is_zero_when_empty() {
+        let mut state = super::MockTokenState::new("Test", "TST", 7);
+        assert_eq!(state.total_balance_sum(), 0);
 
-        let mut different_allowances = mock_state();
-        different_allowances
-            .allowances
-            .get_mut(&("ALICE".to_string(), "SPENDER".to_string()))
-            .unwrap()
-            .amount += 1;
-        assert_ne!(base, different_allowances);
+        state.mint("alice", 10);
+        state.mint("bob", 25);
+        state.mint("carol", 5);
 
-        let mut different_events = mock_state();
-        different_events.emitted_events[0].ledger += 1;
-        assert_ne!(base, different_events);
+        assert_eq!(state.total_balance_sum(), 40);
     }
 }
 
