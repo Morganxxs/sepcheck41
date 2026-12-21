@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TokenMetadata {
     pub decimal: u32,
     pub name: String,
@@ -48,9 +48,16 @@ pub struct AllowanceEntry {
     pub expiration_ledger: u32,
 }
 
+impl AllowanceEntry {
+    pub fn is_expired(&self, current_ledger: u32) -> bool {
+        self.expiration_ledger < current_ledger
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::TokenMetadata;
+    use super::{AllowanceEntry, MockTokenState, TokenMetadata};
+    use crate::events::{EmittedTokenEvent, TokenEventType};
 
     fn metadata(decimal: u32) -> TokenMetadata {
         TokenMetadata {
@@ -145,7 +152,7 @@ mod tests {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct MockTokenState {
     pub metadata: Option<TokenMetadata>,
     pub total_supply: i128,
