@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TokenMetadata {
     pub decimal: u32,
     pub name: String,
@@ -48,9 +48,16 @@ pub struct AllowanceEntry {
     pub expiration_ledger: u32,
 }
 
+impl AllowanceEntry {
+    pub fn is_expired(&self, current_ledger: u32) -> bool {
+        self.expiration_ledger < current_ledger
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::TokenMetadata;
+    use super::{AllowanceEntry, MockTokenState, TokenMetadata};
+    use crate::events::{EmittedTokenEvent, TokenEventType};
 
     fn metadata(decimal: u32) -> TokenMetadata {
         TokenMetadata {
@@ -90,9 +97,94 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn token_metadata_equality_compares_all_fields() {
+        let base = metadata(7);
+
+        assert_eq!(base, metadata(7));
+        assert_ne!(base, metadata(6));
+        assert_ne!(
+            base,
+            TokenMetadata {
+                name: "Other".to_string(),
+                ..base.clone()
+            }
+        );
+        assert_ne!(
+            base,
+            TokenMetadata {
+                symbol: "OTHER".to_string(),
+                ..base.clone()
+            }
+        );
+    }
+
+    fn allowance() -> AllowanceEntry {
+        AllowanceEntry {
+            from: "ALICE".to_string(),
+            spender: "SPENDER".to_string(),
+            amount: 500,
+            expiration_ledger: 1500,
+        }
+    }
+
+    #[test]
+    fn allowance_entry_is_expired_at_ledger_boundary() {
+        let entry = allowance();
+
+        assert!(!entry.is_expired(1499));
+        assert!(!entry.is_expired(1500));
+        assert!(entry.is_expired(1501));
+    }
+
+    fn mock_state() -> MockTokenState {
+        let mut state = MockTokenState::new("Test", "TEST", 7);
+        state.mint("ALICE", 1_000);
+        state
+            .allowances
+            .insert(("ALICE".to_string(), "SPENDER".to_string()), allowance());
+        state.emitted_events.push(EmittedTokenEvent {
+            ledger: 1000,
+            event: TokenEventType::Approve {
+                from: "ALICE".to_string(),
+                spender: "SPENDER".to_string(),
+                amount: 500,
+                expiration_ledger: 1500,
+            },
+        });
+        state
+    }
+
+    #[test]
+    fn mock_token_state_equality_compares_all_fields() {
+        let base = mock_state();
+
+        assert_eq!(base, mock_state());
+
+        let mut different_metadata = mock_state();
+        different_metadata.metadata.as_mut().unwrap().symbol = "OTHER".to_string();
+        assert_ne!(base, different_metadata);
+
+        let mut different_balances = mock_state();
+        different_balances.balances.insert("BOB".to_string(), 1);
+        assert_ne!(base, different_balances);
+
+        let mut different_allowances = mock_state();
+        different_allowances
+            .allowances
+            .get_mut(&("ALICE".to_string(), "SPENDER".to_string()))
+            .unwrap()
+            .amount += 1;
+        assert_ne!(base, different_allowances);
+
+        let mut different_events = mock_state();
+        different_events.emitted_events[0].ledger += 1;
+        assert_ne!(base, different_events);
+    }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct MockTokenState {
     pub metadata: Option<TokenMetadata>,
     pub total_supply: i128,
