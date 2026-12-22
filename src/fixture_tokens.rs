@@ -475,3 +475,65 @@ define_fixture_token!(
     "Past Approve SEP-41",
     "BUGPST"
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soroban_sdk::testutils::{Address as _, Events};
+
+    #[test]
+    fn fixture_error_discriminants_are_stable() {
+        assert_eq!(FixtureError::NegativeAmount as u32, 1);
+        assert_eq!(FixtureError::PastExpiration as u32, 2);
+        assert_eq!(FixtureError::InsufficientBalance as u32, 3);
+        assert_eq!(FixtureError::InsufficientAllowance as u32, 4);
+    }
+
+    #[test]
+    fn reference_tokens_expose_metadata_and_validate_negative_mints() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let reference_id = env.register(ReferenceSep41Token, ());
+        let reference = ReferenceSep41TokenClient::new(&env, &reference_id);
+        assert_eq!(reference.decimals(), 7);
+        assert_eq!(reference.name(), String::from_str(&env, "Reference SEP-41"));
+        assert_eq!(reference.symbol(), String::from_str(&env, "REF"));
+
+        let map_id = env.register(MapEventsReferenceToken, ());
+        let map = MapEventsReferenceTokenClient::new(&env, &map_id);
+        assert_eq!(map.decimals(), 7);
+        assert_eq!(map.name(), String::from_str(&env, "Reference Map SEP-41"));
+        assert_eq!(map.symbol(), String::from_str(&env, "REFM"));
+
+        assert!(reference.try_mint(&Address::generate(&env), &-1).is_err());
+        assert!(map.try_mint(&Address::generate(&env), &-1).is_err());
+    }
+
+    #[test]
+    fn mint_events_support_single_value_and_map_payloads() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let to = Address::generate(&env);
+
+        let reference_id = env.register(ReferenceSep41Token, ());
+        let reference = ReferenceSep41TokenClient::new(&env, &reference_id);
+        reference.mint(&to, &25);
+        let reference_events = crate::sep41_events::contract_events_for(
+            &env,
+            env.events().all().events(),
+            &reference_id,
+        );
+        let parsed = crate::sep41_events::validate_mint_event(&env, &reference_events, &to, 25)
+            .expect("single-value mint event should validate");
+        assert_eq!(parsed.amount, 25);
+
+        let map_id = env.register(MapEventsReferenceToken, ());
+        let map = MapEventsReferenceTokenClient::new(&env, &map_id);
+        map.mint(&to, &25);
+        let map_events =
+            crate::sep41_events::contract_events_for(&env, env.events().all().events(), &map_id);
+        let parsed = crate::sep41_events::validate_mint_event(&env, &map_events, &to, 25)
+            .expect("map mint event should validate");
+        assert_eq!(parsed.amount, 25);
+    }
+}

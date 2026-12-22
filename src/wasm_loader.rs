@@ -734,6 +734,196 @@ mod tests {
     }
 
     #[test]
+    fn single_missing_sep41_export_is_reported_cleanly() {
+        fn section(module: &mut Vec<u8>, kind: u8, payload: &[u8]) {
+            module.push(kind);
+            module.push(payload.len() as u8);
+            module.extend_from_slice(payload);
+        }
+
+        let mut module = b"\0asm\x01\0\0\0".to_vec();
+        let definitions = reference_signatures();
+        let mut types = vec![10];
+        for arity in 0..=4 {
+            types.extend([0x60, arity]);
+            types.extend(vec![0x7e; arity as usize]);
+            types.extend([1, 0x7e]);
+        }
+        section(&mut module, 1, &types);
+        let mut functions = vec![10];
+        functions.extend(definitions.iter().map(|f| f.inputs.len() as u8));
+        section(&mut module, 3, &functions);
+        let mut exports = vec![9];
+        for (index, function) in definitions.iter().enumerate() {
+            let name = function.name.0.as_slice();
+            if name == b"burn_from" {
+                continue;
+            }
+            exports.push(name.len().try_into().unwrap());
+            exports.extend_from_slice(name);
+            exports.extend_from_slice(&[0, index as u8]);
+        }
+        exports[0] = 9;
+        section(&mut module, 7, &exports);
+        let mut code = vec![10];
+        code.extend([4, 0, 0x42, 0, 0x0b].repeat(10));
+        section(&mut module, 10, &code);
+        let mut spec = b"\x0econtractspecv0".to_vec();
+        for function in definitions {
+            spec.extend(
+                ScSpecEntry::FunctionV0(function)
+                    .to_xdr(Limits::none())
+                    .unwrap(),
+            );
+        }
+        section(&mut module, 0, &spec);
+
+        let report = inspect_external_wasm_bytes("missing-burn-from.wasm", &module);
+        assert_eq!(report.verdict, WasmVerificationVerdict::InterfaceInvalid);
+        assert_eq!(report.missing_sep41_exports, ["burn_from"]);
+        assert!(!report.host_registered);
+    }
+
+    #[test]
+    fn wrong_export_result_type_is_interface_invalid() {
+        fn section(module: &mut Vec<u8>, kind: u8, payload: &[u8]) {
+            module.push(kind);
+            module.push(payload.len() as u8);
+            module.extend_from_slice(payload);
+        }
+
+        let mut module = b"\0asm\x01\0\0\0".to_vec();
+        let definitions = reference_signatures();
+        let mut types = vec![10];
+        for arity in 0..=4 {
+            types.extend([0x60, arity]);
+            types.extend(vec![0x7e; arity as usize]);
+            if arity == 1 {
+                types.extend([1, 0x7f]);
+            } else {
+                types.extend([1, 0x7e]);
+            }
+        }
+        section(&mut module, 1, &types);
+        let mut functions = vec![10];
+        functions.extend(definitions.iter().map(|f| f.inputs.len() as u8));
+        section(&mut module, 3, &functions);
+        let mut exports = vec![10];
+        for (index, function) in definitions.iter().enumerate() {
+            let name = function.name.0.as_slice();
+            exports.push(name.len().try_into().unwrap());
+            exports.extend_from_slice(name);
+            exports.extend_from_slice(&[0, index as u8]);
+        }
+        section(&mut module, 7, &exports);
+        let mut code = vec![10];
+        code.extend([4, 0, 0x42, 0, 0x0b].repeat(10));
+        section(&mut module, 10, &code);
+        let mut spec = b"\x0econtractspecv0".to_vec();
+        for function in definitions {
+            spec.extend(
+                ScSpecEntry::FunctionV0(function)
+                    .to_xdr(Limits::none())
+                    .unwrap(),
+            );
+        }
+        section(&mut module, 0, &spec);
+
+        let report = inspect_external_wasm_bytes("wrong-result-type.wasm", &module);
+        assert_eq!(report.verdict, WasmVerificationVerdict::InterfaceInvalid);
+        assert!(report
+            .spec_signature_errors
+            .iter()
+            .any(|error| error.contains("exported WASM")));
+    }
+
+    #[test]
+    fn constructor_and_extra_helper_spec_entries_do_not_force_inconclusive() {
+        use soroban_sdk::xdr::{ScSpecFunctionInputV0, ScSymbol};
+
+        fn section(module: &mut Vec<u8>, kind: u8, payload: &[u8]) {
+            module.push(kind);
+            module.push(payload.len() as u8);
+            module.extend_from_slice(payload);
+        }
+
+        let mut definitions = reference_signatures();
+        definitions.push(ScSpecFunctionV0 {
+            name: ScSymbol("__constructor".try_into().unwrap()),
+            inputs: Vec::<ScSpecFunctionInputV0>::new().try_into().unwrap(),
+            outputs: Vec::new().try_into().unwrap(),
+            ..Default::default()
+        });
+        definitions.push(ScSpecFunctionV0 {
+            name: ScSymbol("mint".try_into().unwrap()),
+            inputs: vec![
+                ScSpecFunctionInputV0 {
+                    type_: SpecAddress,
+                    ..Default::default()
+                },
+                ScSpecFunctionInputV0 {
+                    type_: I128,
+                    ..Default::default()
+                },
+            ]
+            .try_into()
+            .unwrap(),
+            outputs: Vec::new().try_into().unwrap(),
+            ..Default::default()
+        });
+
+        let mut module = b"\0asm\x01\0\0\0".to_vec();
+        let mut types = vec![12];
+        for arity in 0..=4 {
+            types.extend([0x60, arity]);
+            types.extend(vec![0x7e; arity as usize]);
+            types.extend([1, 0x7e]);
+        }
+        types.extend([0x60, 0, 1, 0x7e]);
+        types.extend([0x60, 2, 0x7e, 0x7e, 1, 0x7e]);
+        section(&mut module, 1, &types);
+        let mut functions = vec![12];
+        for function in &definitions {
+            functions.push(function.inputs.len() as u8);
+        }
+        section(&mut module, 3, &functions);
+        let mut exports = vec![12];
+        for (index, function) in definitions.iter().enumerate() {
+            let name = function.name.0.as_slice();
+            exports.push(name.len().try_into().unwrap());
+            exports.extend_from_slice(name);
+            exports.extend_from_slice(&[0, index as u8]);
+        }
+        section(&mut module, 7, &exports);
+        let mut code = vec![12];
+        code.extend([4, 0, 0x42, 0, 0x0b].repeat(12));
+        section(&mut module, 10, &code);
+        let mut spec = b"\x0econtractspecv0".to_vec();
+        for function in definitions {
+            spec.extend(
+                ScSpecEntry::FunctionV0(function)
+                    .to_xdr(Limits::none())
+                    .unwrap(),
+            );
+        }
+        section(&mut module, 0, &spec);
+
+        let report = inspect_external_wasm_bytes("helpers-and-empty-constructor.wasm", &module);
+        assert!(report.constructor_input_types.is_empty());
+        assert_ne!(report.verdict, WasmVerificationVerdict::Inconclusive);
+        assert!(
+            report
+                .spec_signature_errors
+                .iter()
+                .all(|error| !error.contains("__constructor"))
+                && report
+                    .spec_signature_errors
+                    .iter()
+                    .all(|error| !error.contains("'mint'"))
+        );
+    }
+
+    #[test]
     fn constructor_inputs_are_reported_before_probes() {
         use soroban_sdk::xdr::{ScSpecFunctionInputV0, ScSymbol, WriteXdr};
         let mut definitions = reference_signatures();
