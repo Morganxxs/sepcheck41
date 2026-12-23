@@ -1126,4 +1126,78 @@ mod tests {
             Err(EventError::Invalid(_))
         ));
     }
+
+    #[test]
+    fn mint_map_payload_parses_to_muxed_id_variants() {
+        let env = Env::default();
+        let to = Address::generate(&env);
+        let symbol = |name: &str| ScVal::Symbol(ScSymbol(name.try_into().unwrap()));
+        let i128_val = ScVal::I128(Int128Parts { hi: 0, lo: 42 });
+
+        let build = |muxed: Option<ScVal>| {
+            let mut entries = vec![ScMapEntry {
+                key: symbol("amount"),
+                val: i128_val.clone(),
+            }];
+            if let Some(val) = muxed {
+                entries.push(ScMapEntry {
+                    key: symbol("to_muxed_id"),
+                    val,
+                });
+            }
+            entries.push(ScMapEntry {
+                key: symbol("extra"),
+                val: ScVal::Void,
+            });
+            ContractEvent {
+                type_: ContractEventType::Contract,
+                body: ContractEventBody::V0(ContractEventV0 {
+                    topics: vec![symbol("mint"), address_to_scval(&env, &to)]
+                        .try_into()
+                        .unwrap(),
+                    data: ScVal::Map(Some(entries.try_into().unwrap())),
+                }),
+                ..Default::default()
+            }
+        };
+
+        let parsed = validate_mint_event(&env, &[build(Some(ScVal::Void))], &to, 42)
+            .expect("mint map with void to_muxed_id must validate");
+        assert_eq!(parsed.format, EventDataFormat::Map);
+        assert!(!parsed.has_muxed_id);
+        assert_eq!(parsed.muxed_id_u64, None);
+
+        let parsed = validate_mint_event(&env, &[build(Some(ScVal::U64(7)))], &to, 42)
+            .expect("mint map with u64 to_muxed_id must validate");
+        assert!(parsed.has_muxed_id);
+        assert_eq!(parsed.muxed_id_u64, Some(7));
+
+        let parsed = validate_mint_event(
+            &env,
+            &[build(Some(ScVal::String(ScString(
+                "memo".try_into().unwrap(),
+            ))))],
+            &to,
+            42,
+        )
+        .expect("mint map with string to_muxed_id must validate");
+        assert!(parsed.has_muxed_id);
+        assert_eq!(parsed.muxed_id_u64, None);
+
+        let parsed = validate_mint_event(
+            &env,
+            &[build(Some(ScVal::Bytes(vec![0u8; 32].try_into().unwrap())))],
+            &to,
+            42,
+        )
+        .expect("mint map with bytes to_muxed_id must validate");
+        assert!(parsed.has_muxed_id);
+        assert_eq!(parsed.muxed_id_u64, None);
+
+        let invalid = build(Some(ScVal::U32(7)));
+        assert!(matches!(
+            validate_mint_event(&env, &[invalid], &to, 42),
+            Err(EventError::Invalid(_))
+        ));
+    }
 }
