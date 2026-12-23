@@ -735,6 +735,7 @@ mod tests {
 
     #[test]
     fn single_missing_sep41_export_is_reported_cleanly() {
+        use soroban_sdk::xdr::WriteXdr;
         fn section(module: &mut Vec<u8>, kind: u8, payload: &[u8]) {
             module.push(kind);
             module.push(payload.len() as u8);
@@ -786,6 +787,7 @@ mod tests {
 
     #[test]
     fn wrong_export_result_type_is_interface_invalid() {
+        use soroban_sdk::xdr::WriteXdr;
         fn section(module: &mut Vec<u8>, kind: u8, payload: &[u8]) {
             module.push(kind);
             module.push(payload.len() as u8);
@@ -839,7 +841,7 @@ mod tests {
 
     #[test]
     fn constructor_and_extra_helper_spec_entries_do_not_force_inconclusive() {
-        use soroban_sdk::xdr::{ScSpecFunctionInputV0, ScSymbol};
+        use soroban_sdk::xdr::{ScSpecFunctionInputV0, ScSymbol, WriteXdr};
 
         fn section(module: &mut Vec<u8>, kind: u8, payload: &[u8]) {
             module.push(kind);
