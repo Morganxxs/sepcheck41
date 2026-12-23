@@ -1200,4 +1200,44 @@ mod tests {
             Err(EventError::Invalid(_))
         ));
     }
+
+    #[test]
+    fn burn_map_payload_is_accepted() {
+        let env = Env::default();
+        let from = Address::generate(&env);
+        let symbol = |name: &str| ScVal::Symbol(ScSymbol(name.try_into().unwrap()));
+        let amount = ScVal::I128(Int128Parts { hi: 0, lo: 42 });
+        let topics = vec![
+            symbol("burn"),
+            address_to_scval(&env, &from),
+            symbol("extra_topic"),
+        ];
+        let data = ScVal::Map(Some(
+            vec![
+                ScMapEntry {
+                    key: symbol("amount"),
+                    val: amount,
+                },
+                ScMapEntry {
+                    key: symbol("memo"),
+                    val: ScVal::Void,
+                },
+            ]
+            .try_into()
+            .unwrap(),
+        ));
+        let event = ContractEvent {
+            type_: ContractEventType::Contract,
+            body: ContractEventBody::V0(ContractEventV0 {
+                topics: topics.try_into().unwrap(),
+                data,
+            }),
+            ..Default::default()
+        };
+        let parsed = validate_burn_event(&env, &[event], &from, 42)
+            .expect("SEP-41 Map-formatted burn event must validate");
+        assert_eq!(parsed.kind, Sep41EventKind::Burn);
+        assert_eq!(parsed.format, EventDataFormat::Map);
+        assert_eq!(parsed.amount, 42);
+    }
 }
