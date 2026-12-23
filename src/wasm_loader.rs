@@ -804,12 +804,12 @@ mod tests {
         use soroban_sdk::xdr::WriteXdr;
         fn section(module: &mut Vec<u8>, kind: u8, payload: &[u8]) {
             module.push(kind);
-            let mut remaining = payload.len();
-            while remaining >= 128 {
-                module.push((remaining as u8 & 127) | 128);
-                remaining >>= 7;
+            let mut n = payload.len();
+            while n >= 0x80 {
+                module.push((n as u8) | 0x80);
+                n >>= 7;
             }
-            module.push(remaining as u8);
+            module.push(n as u8);
             module.extend_from_slice(payload);
         }
 
@@ -838,8 +838,8 @@ mod tests {
         }
         section(&mut module, 7, &exports);
         let mut code = vec![10];
-        for index in 0..10usize {
-            if index == 2 {
+        for function in &definitions {
+            if function.inputs.len() == 1 {
                 code.extend([4, 0, 0x41, 0, 0x0b]);
             } else {
                 code.extend([4, 0, 0x42, 0, 0x0b]);
