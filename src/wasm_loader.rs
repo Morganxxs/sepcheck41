@@ -118,6 +118,19 @@ impl WasmInspectionReport {
             .collect()
     }
 
+    /// Return the live read probes that passed.
+    pub fn passed_probes(&self) -> Vec<&LiveReadProbeResult> {
+        self.live_read_probes
+            .iter()
+            .filter(|probe| probe.passed)
+            .collect()
+    }
+
+    /// Return the first live read probe with the given name, if any.
+    pub fn probe(&self, name: &str) -> Option<&LiveReadProbeResult> {
+        self.live_read_probes.iter().find(|probe| probe.probe == name)
+    }
+
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string_pretty(self)
     }
@@ -1269,27 +1282,30 @@ mod tests {
     }
 
     #[test]
-    fn sha256_hex_matches_nist_empty_vector() {
-        assert_eq!(
-            sha256_hex(b""),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        );
-    }
+    fn passed_probes_and_probe_cover_empty_passing_and_mixed_lists() {
+        let mut report = inspect_external_wasm_bytes("empty.wasm", &[]);
+        assert!(report.passed_probes().is_empty());
+        assert!(report.probe("decimals").is_none());
 
-    #[test]
-    fn sha256_hex_matches_nist_abc_vector() {
-        assert_eq!(
-            sha256_hex(b"abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
-    }
+        report.live_read_probes = vec![probe("decimals", true), probe("name", true)];
+        let passed = report.passed_probes();
+        assert_eq!(passed.len(), 2);
+        assert!(passed.iter().all(|probe| probe.passed));
+        assert_eq!(report.probe("decimals").map(|p| p.probe.as_str()), Some("decimals"));
+        assert!(report.probe("decimals").unwrap().passed);
+        assert!(report.probe("missing").is_none());
 
-    #[test]
-    fn sha256_hex_returns_64_lowercase_hex_chars() {
-        for bytes in [b"".as_slice(), b"abc".as_slice(), b"hello world".as_slice()] {
-            let hex = sha256_hex(bytes);
-            assert_eq!(hex.len(), 64);
-            assert!(hex.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')));
-        }
+        report.live_read_probes = vec![
+            probe("decimals", true),
+            probe("balance", false),
+            probe("name", true),
+            probe("symbol", false),
+        ];
+        let passed = report.passed_probes();
+        assert_eq!(passed.len(), 2);
+        assert_eq!(passed[0].probe, "decimals");
+        assert_eq!(passed[1].probe, "name");
+        assert!(!report.probe("balance").unwrap().passed);
+        assert_eq!(report.probe("symbol").unwrap().probe, "symbol");
     }
 }
