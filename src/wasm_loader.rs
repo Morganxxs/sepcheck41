@@ -118,6 +118,19 @@ impl WasmInspectionReport {
             .collect()
     }
 
+    /// Return the live read probes that passed.
+    pub fn passed_probes(&self) -> Vec<&LiveReadProbeResult> {
+        self.live_read_probes
+            .iter()
+            .filter(|probe| probe.passed)
+            .collect()
+    }
+
+    /// Return the first live read probe with the given name, if any.
+    pub fn probe(&self, name: &str) -> Option<&LiveReadProbeResult> {
+        self.live_read_probes.iter().find(|probe| probe.probe == name)
+    }
+
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string_pretty(self)
     }
@@ -567,6 +580,7 @@ pub fn inspect_external_wasm_bytes(label: &str, wasm_bytes: &[u8]) -> WasmInspec
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soroban_sdk::xdr::WriteXdr;
 
     #[test]
     fn verdict_display_matches_serialized_json_for_every_variant() {
@@ -788,13 +802,18 @@ mod tests {
     fn wrong_export_result_type_is_interface_invalid() {
         fn section(module: &mut Vec<u8>, kind: u8, payload: &[u8]) {
             module.push(kind);
-            module.push(payload.len() as u8);
+            let mut remaining = payload.len();
+            while remaining >= 128 {
+                module.push((remaining as u8 & 127) | 128);
+                remaining >>= 7;
+            }
+            module.push(remaining as u8);
             module.extend_from_slice(payload);
         }
 
         let mut module = b"\0asm\x01\0\0\0".to_vec();
         let definitions = reference_signatures();
-        let mut types = vec![10];
+        let mut types = vec![5];
         for arity in 0..=4 {
             types.extend([0x60, arity]);
             types.extend(vec![0x7e; arity as usize]);
@@ -817,7 +836,13 @@ mod tests {
         }
         section(&mut module, 7, &exports);
         let mut code = vec![10];
-        code.extend([4, 0, 0x42, 0, 0x0b].repeat(10));
+        for index in 0..10usize {
+            if index == 2 {
+                code.extend([4, 0, 0x41, 0, 0x0b]);
+            } else {
+                code.extend([4, 0, 0x42, 0, 0x0b]);
+            }
+        }
         section(&mut module, 10, &code);
         let mut spec = b"\x0econtractspecv0".to_vec();
         for function in definitions {
@@ -1252,5 +1277,33 @@ mod tests {
         let json = report.to_json().unwrap();
         let decoded: WasmInspectionReport = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded, report);
+    }
+
+    #[test]
+    fn passed_probes_and_probe_cover_empty_passing_and_mixed_lists() {
+        let mut report = inspect_external_wasm_bytes("empty.wasm", &[]);
+        assert!(report.passed_probes().is_empty());
+        assert!(report.probe("decimals").is_none());
+
+        report.live_read_probes = vec![probe("decimals", true), probe("name", true)];
+        let passed = report.passed_probes();
+        assert_eq!(passed.len(), 2);
+        assert!(passed.iter().all(|probe| probe.passed));
+        assert_eq!(report.probe("decimals").map(|p| p.probe.as_str()), Some("decimals"));
+        assert!(report.probe("decimals").unwrap().passed);
+        assert!(report.probe("missing").is_none());
+
+        report.live_read_probes = vec![
+            probe("decimals", true),
+            probe("balance", false),
+            probe("name", true),
+            probe("symbol", false),
+        ];
+        let passed = report.passed_probes();
+        assert_eq!(passed.len(), 2);
+        assert_eq!(passed[0].probe, "decimals");
+        assert_eq!(passed[1].probe, "name");
+        assert!(!report.probe("balance").unwrap().passed);
+        assert_eq!(report.probe("symbol").unwrap().probe, "symbol");
     }
 }
