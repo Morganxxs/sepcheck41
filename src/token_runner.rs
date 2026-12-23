@@ -871,4 +871,76 @@ mod tests {
             })
         );
     }
+
+    #[test]
+    fn token_error_display_formats_all_variants() {
+        assert_eq!(
+            TokenError::Unauthorized("alice".to_string()).to_string(),
+            "Missing authorization from account 'alice'"
+        );
+        assert_eq!(
+            TokenError::InsufficientBalance {
+                account: "alice".to_string(),
+                requested: 5,
+                available: 3,
+            }
+            .to_string(),
+            "Insufficient balance for account 'alice': requested 5, available 3"
+        );
+        assert_eq!(
+            TokenError::InsufficientAllowance {
+                spender: "spender".to_string(),
+                from: "alice".to_string(),
+                requested: 5,
+                allowed: 3,
+            }
+            .to_string(),
+            "Insufficient allowance for spender 'spender' from 'alice': requested 5, allowed 3"
+        );
+        assert_eq!(
+            TokenError::AllowanceExpired {
+                expiration: 10,
+                current: 20,
+            }
+            .to_string(),
+            "Allowance expired at ledger 10, current ledger 20"
+        );
+        assert_eq!(
+            TokenError::NegativeAmount(-1).to_string(),
+            "Negative transfer amount -1 disallowed"
+        );
+        assert_eq!(
+            TokenError::SupplyInvariantViolation {
+                expected: 10,
+                actual: 8,
+            }
+            .to_string(),
+            "Supply invariant violation: total supply 10 does not equal sum of balances 8"
+        );
+        assert_eq!(
+            TokenError::NegativeAllowance {
+                from: "alice".to_string(),
+                spender: "spender".to_string(),
+                amount: -1,
+            }
+            .to_string(),
+            "Allowance invariant violation: negative allowance for (alice, spender): -1"
+        );
+        assert_eq!(
+            TokenError::AllowanceExpirationExceeded {
+                expiration: 20,
+                max_allowed: 15,
+            }
+            .to_string(),
+            "Allowance expiration 20 exceeds maximum permitted ledger horizon 15"
+        );
+    }
+
+    #[test]
+    fn verify_zero_transfer_conservation_compares_balances() {
+        assert!(TokenRunner::verify_zero_transfer_conservation(10, 10));
+        assert!(TokenRunner::verify_zero_transfer_conservation(0, 0));
+        assert!(!TokenRunner::verify_zero_transfer_conservation(10, 11));
+        assert!(!TokenRunner::verify_zero_transfer_conservation(1, 0));
+    }
 }
