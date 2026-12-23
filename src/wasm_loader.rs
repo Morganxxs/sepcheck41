@@ -118,6 +118,19 @@ impl WasmInspectionReport {
             .collect()
     }
 
+    /// Return the live read probes that passed.
+    pub fn passed_probes(&self) -> Vec<&LiveReadProbeResult> {
+        self.live_read_probes
+            .iter()
+            .filter(|probe| probe.passed)
+            .collect()
+    }
+
+    /// Return the first live read probe with the given name, if any.
+    pub fn probe(&self, name: &str) -> Option<&LiveReadProbeResult> {
+        self.live_read_probes.iter().find(|probe| probe.probe == name)
+    }
+
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string_pretty(self)
     }
@@ -220,7 +233,7 @@ impl WasmInspectionReport {
     }
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut hex = String::with_capacity(digest.len() * 2);
     for b in digest {
@@ -567,6 +580,7 @@ pub fn inspect_external_wasm_bytes(label: &str, wasm_bytes: &[u8]) -> WasmInspec
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soroban_sdk::xdr::WriteXdr;
 
     #[test]
     fn verdict_display_matches_serialized_json_for_every_variant() {
@@ -1265,5 +1279,33 @@ mod tests {
         let json = report.to_json().unwrap();
         let decoded: WasmInspectionReport = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded, report);
+    }
+
+    #[test]
+    fn passed_probes_and_probe_cover_empty_passing_and_mixed_lists() {
+        let mut report = inspect_external_wasm_bytes("empty.wasm", &[]);
+        assert!(report.passed_probes().is_empty());
+        assert!(report.probe("decimals").is_none());
+
+        report.live_read_probes = vec![probe("decimals", true), probe("name", true)];
+        let passed = report.passed_probes();
+        assert_eq!(passed.len(), 2);
+        assert!(passed.iter().all(|probe| probe.passed));
+        assert_eq!(report.probe("decimals").map(|p| p.probe.as_str()), Some("decimals"));
+        assert!(report.probe("decimals").unwrap().passed);
+        assert!(report.probe("missing").is_none());
+
+        report.live_read_probes = vec![
+            probe("decimals", true),
+            probe("balance", false),
+            probe("name", true),
+            probe("symbol", false),
+        ];
+        let passed = report.passed_probes();
+        assert_eq!(passed.len(), 2);
+        assert_eq!(passed[0].probe, "decimals");
+        assert_eq!(passed[1].probe, "name");
+        assert!(!report.probe("balance").unwrap().passed);
+        assert_eq!(report.probe("symbol").unwrap().probe, "symbol");
     }
 }
