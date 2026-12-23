@@ -56,8 +56,7 @@ impl AllowanceEntry {
 
 #[cfg(test)]
 mod tests {
-    use super::{AllowanceEntry, MockTokenState, TokenMetadata};
-    use crate::events::{EmittedTokenEvent, TokenEventType};
+    use super::TokenMetadata;
 
     fn metadata(decimal: u32) -> TokenMetadata {
         TokenMetadata {
