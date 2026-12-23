@@ -1844,4 +1844,129 @@ mod tests {
         assert_eq!(passing.failed_count(), 0);
         assert!(passing.summary_line().contains("2/2 passed"));
     }
+
+    #[test]
+    fn exact_root_auth_accepts_matching_mock_auth_root_call() {
+        use crate::fixture_tokens::{ReferenceSep41Token, ReferenceSep41TokenClient};
+        use soroban_sdk::{testutils::MockAuth, token::Client as TokenClient};
+
+        let env = Env::default();
+        let alice = Address::generate(&env);
+        let bob = Address::generate(&env);
+        let token_id = env.register(ReferenceSep41Token, ());
+        ReferenceSep41TokenClient::new(&env, &token_id).mint(&alice, &1000);
+
+        let client = TokenClient::new(&env, &token_id);
+        let args: soroban_sdk::Vec<Val> = (alice.clone(), MuxedAddress::from(bob.clone()), 10i128).into_val(&env);
+        let result = client
+            .mock_auths(&[MockAuth {
+                address: &alice,
+                invoke: &MockAuthInvoke {
+                    contract: &token_id,
+                    fn_name: "transfer",
+                    args: args.clone(),
+                    sub_invokes: &[],
+                },
+            }])
+            .try_transfer(&alice, &bob, &10);
+
+        assert!(exact_root_auth(
+            &env,
+            result,
+            &alice,
+            &token_id,
+            "transfer",
+            args,
+        ));
+    }
+
+    #[test]
+    fn exact_root_auth_rejects_failed_wrong_signer_wrong_method_and_wrong_args() {
+        use crate::fixture_tokens::{ReferenceSep41Token, ReferenceSep41TokenClient};
+        use soroban_sdk::{testutils::MockAuth, token::Client as TokenClient};
+
+        let env = Env::default();
+        let alice = Address::generate(&env);
+        let bob = Address::generate(&env);
+        let token_id = env.register(ReferenceSep41Token, ());
+        ReferenceSep41TokenClient::new(&env, &token_id).mint(&alice, &1000);
+
+        let client = TokenClient::new(&env, &token_id);
+        let args: soroban_sdk::Vec<Val> = (alice.clone(), MuxedAddress::from(bob.clone()), 10i128).into_val(&env);
+
+        // Failed invocation: no authorization is provided for a transfer.
+        let failed = client.try_transfer(&alice, &bob, &10);
+        assert!(!exact_root_auth(
+            &env,
+            failed,
+            &alice,
+            &token_id,
+            "transfer",
+            args.clone(),
+        ));
+
+        // Wrong signer: bob is not authorized to transfer from alice.
+        let wrong_signer = client
+            .mock_auths(&[MockAuth {
+                address: &bob,
+                invoke: &MockAuthInvoke {
+                    contract: &token_id,
+                    fn_name: "transfer",
+                    args: args.clone(),
+                    sub_invokes: &[],
+                },
+            }])
+            .try_transfer(&alice, &bob, &10);
+        assert!(!exact_root_auth(
+            &env,
+            wrong_signer,
+            &alice,
+            &token_id,
+            "transfer",
+            args.clone(),
+        ));
+
+        // Successful invocation, but the expected method name does not match.
+        let successful_for_method = client
+            .mock_auths(&[MockAuth {
+                address: &alice,
+                invoke: &MockAuthInvoke {
+                    contract: &token_id,
+                    fn_name: "transfer",
+                    args: args.clone(),
+                    sub_invokes: &[],
+                },
+            }])
+            .try_transfer(&alice, &bob, &10);
+        assert!(!exact_root_auth(
+            &env,
+            successful_for_method,
+            &alice,
+            &token_id,
+            "approve",
+            args.clone(),
+        ));
+
+        // Successful invocation, but the expected arguments do not match.
+        let successful_for_args = client
+            .mock_auths(&[MockAuth {
+                address: &alice,
+                invoke: &MockAuthInvoke {
+                    contract: &token_id,
+                    fn_name: "transfer",
+                    args: args.clone(),
+                    sub_invokes: &[],
+                },
+            }])
+            .try_transfer(&alice, &bob, &10);
+        let wrong_args = (alice.clone(), MuxedAddress::from(bob.clone()), 11i128).into_val(&env);
+        assert!(!exact_root_auth(
+            &env,
+            successful_for_args,
+            &alice,
+            &token_id,
+            "transfer",
+            wrong_args,
+        ));
+    }
 }
