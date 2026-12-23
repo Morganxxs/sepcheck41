@@ -220,7 +220,7 @@ impl WasmInspectionReport {
     }
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut hex = String::with_capacity(digest.len() * 2);
     for b in digest {
@@ -567,6 +567,7 @@ pub fn inspect_external_wasm_bytes(label: &str, wasm_bytes: &[u8]) -> WasmInspec
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soroban_sdk::xdr::WriteXdr;
 
     #[test]
     fn verdict_display_matches_serialized_json_for_every_variant() {
@@ -788,13 +789,18 @@ mod tests {
     fn wrong_export_result_type_is_interface_invalid() {
         fn section(module: &mut Vec<u8>, kind: u8, payload: &[u8]) {
             module.push(kind);
-            module.push(payload.len() as u8);
+            let mut remaining = payload.len();
+            while remaining >= 128 {
+                module.push((remaining as u8 & 127) | 128);
+                remaining >>= 7;
+            }
+            module.push(remaining as u8);
             module.extend_from_slice(payload);
         }
 
         let mut module = b"\0asm\x01\0\0\0".to_vec();
         let definitions = reference_signatures();
-        let mut types = vec![10];
+        let mut types = vec![5];
         for arity in 0..=4 {
             types.extend([0x60, arity]);
             types.extend(vec![0x7e; arity as usize]);
@@ -817,7 +823,13 @@ mod tests {
         }
         section(&mut module, 7, &exports);
         let mut code = vec![10];
-        code.extend([4, 0, 0x42, 0, 0x0b].repeat(10));
+        for index in 0..10usize {
+            if index == 2 {
+                code.extend([4, 0, 0x41, 0, 0x0b]);
+            } else {
+                code.extend([4, 0, 0x42, 0, 0x0b]);
+            }
+        }
         section(&mut module, 10, &code);
         let mut spec = b"\x0econtractspecv0".to_vec();
         for function in definitions {
@@ -1252,5 +1264,30 @@ mod tests {
         let json = report.to_json().unwrap();
         let decoded: WasmInspectionReport = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded, report);
+    }
+
+    #[test]
+    fn sha256_hex_matches_nist_empty_vector() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+    }
+
+    #[test]
+    fn sha256_hex_matches_nist_abc_vector() {
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn sha256_hex_returns_64_lowercase_hex_chars() {
+        for bytes in [b"".as_slice(), b"abc".as_slice(), b"hello world".as_slice()] {
+            let hex = sha256_hex(bytes);
+            assert_eq!(hex.len(), 64);
+            assert!(hex.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')));
+        }
     }
 }
