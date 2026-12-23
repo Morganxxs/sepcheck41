@@ -233,7 +233,7 @@ impl WasmInspectionReport {
     }
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut hex = String::with_capacity(digest.len() * 2);
     for b in digest {
@@ -749,6 +749,7 @@ mod tests {
 
     #[test]
     fn single_missing_sep41_export_is_reported_cleanly() {
+        use soroban_sdk::xdr::WriteXdr;
         fn section(module: &mut Vec<u8>, kind: u8, payload: &[u8]) {
             module.push(kind);
             module.push(payload.len() as u8);
@@ -800,6 +801,7 @@ mod tests {
 
     #[test]
     fn wrong_export_result_type_is_interface_invalid() {
+        use soroban_sdk::xdr::WriteXdr;
         fn section(module: &mut Vec<u8>, kind: u8, payload: &[u8]) {
             module.push(kind);
             let mut remaining = payload.len();
@@ -864,7 +866,7 @@ mod tests {
 
     #[test]
     fn constructor_and_extra_helper_spec_entries_do_not_force_inconclusive() {
-        use soroban_sdk::xdr::{ScSpecFunctionInputV0, ScSymbol};
+        use soroban_sdk::xdr::{ScSpecFunctionInputV0, ScSymbol, WriteXdr};
 
         fn section(module: &mut Vec<u8>, kind: u8, payload: &[u8]) {
             module.push(kind);
