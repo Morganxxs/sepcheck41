@@ -891,4 +891,103 @@ mod tests {
             assert_eq!(round_tripped, outcome);
         }
     }
+
+    #[test]
+    fn evaluate_derives_fields_for_matching_expected_and_unexpected_outcomes() {
+        let cases = [
+            (
+                "matching-success",
+                ParityExecutionOutcome::Succeeded,
+                ParityExecutionOutcome::Succeeded,
+                ParityExpectation::MustMatchBothSucceed,
+                true,
+                true,
+                false,
+                ParityStatus::Match,
+            ),
+            (
+                "matching-rejection",
+                ParityExecutionOutcome::Rejected("same error".to_string()),
+                ParityExecutionOutcome::Rejected("same error".to_string()),
+                ParityExpectation::MustMatchBothReject,
+                false,
+                false,
+                false,
+                ParityStatus::Match,
+            ),
+            (
+                "expected-sac-rejects",
+                ParityExecutionOutcome::Rejected("sac rejected".to_string()),
+                ParityExecutionOutcome::Succeeded,
+                ParityExpectation::ExpectedSacRejectsCustomSucceeds,
+                false,
+                true,
+                true,
+                ParityStatus::ExpectedDivergence,
+            ),
+            (
+                "expected-custom-rejects",
+                ParityExecutionOutcome::Succeeded,
+                ParityExecutionOutcome::Rejected("custom rejected".to_string()),
+                ParityExpectation::ExpectedSacSucceedsCustomRejects,
+                true,
+                false,
+                true,
+                ParityStatus::ExpectedDivergence,
+            ),
+            (
+                "unexpected-divergence",
+                ParityExecutionOutcome::Succeeded,
+                ParityExecutionOutcome::Rejected("custom rejected".to_string()),
+                ParityExpectation::MustMatchBothSucceed,
+                true,
+                false,
+                true,
+                ParityStatus::UnexpectedDivergence,
+            ),
+        ];
+
+        for (scenario, sac, custom, expectation, sac_succeeded, custom_succeeded, diverged, status) in
+            cases
+        {
+            let entry = SacParityEntry::evaluate(
+                scenario,
+                sac,
+                custom,
+                expectation,
+                "derived fields",
+            );
+            assert_eq!(entry.sac_succeeded, sac_succeeded, "{scenario}");
+            assert_eq!(entry.custom_token_succeeded, custom_succeeded, "{scenario}");
+            assert_eq!(entry.diverged, diverged, "{scenario}");
+            assert_eq!(entry.status, status, "{scenario}");
+        }
+    }
+
+    #[test]
+    fn evaluate_derives_fields_for_incomplete_and_execution_error_outcomes() {
+        let incomplete = SacParityEntry::evaluate(
+            "incomplete",
+            ParityExecutionOutcome::Missing,
+            ParityExecutionOutcome::Succeeded,
+            ParityExpectation::MustMatchBothSucceed,
+            "missing result",
+        );
+        assert!(!incomplete.sac_succeeded);
+        assert!(incomplete.custom_token_succeeded);
+        assert!(incomplete.diverged);
+        assert_eq!(incomplete.status, ParityStatus::Incomplete);
+
+        let execution_error = SacParityEntry::evaluate(
+            "execution-error",
+            ParityExecutionOutcome::ExecutionError("host failed".to_string()),
+            ParityExecutionOutcome::Succeeded,
+            ParityExpectation::MustMatchBothSucceed,
+            "host failed",
+        );
+        assert!(!execution_error.sac_succeeded);
+        assert!(execution_error.custom_token_succeeded);
+        assert!(execution_error.diverged);
+        assert_eq!(execution_error.status, ParityStatus::ExecutionError);
+    }
 }
