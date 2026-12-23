@@ -790,13 +790,18 @@ mod tests {
         use soroban_sdk::xdr::WriteXdr;
         fn section(module: &mut Vec<u8>, kind: u8, payload: &[u8]) {
             module.push(kind);
-            module.push(payload.len() as u8);
+            let mut n = payload.len();
+            while n >= 0x80 {
+                module.push((n as u8) | 0x80);
+                n >>= 7;
+            }
+            module.push(n as u8);
             module.extend_from_slice(payload);
         }
 
         let mut module = b"\0asm\x01\0\0\0".to_vec();
         let definitions = reference_signatures();
-        let mut types = vec![10];
+        let mut types = vec![5];
         for arity in 0..=4 {
             types.extend([0x60, arity]);
             types.extend(vec![0x7e; arity as usize]);
@@ -819,7 +824,13 @@ mod tests {
         }
         section(&mut module, 7, &exports);
         let mut code = vec![10];
-        code.extend([4, 0, 0x42, 0, 0x0b].repeat(10));
+        for function in &definitions {
+            if function.inputs.len() == 1 {
+                code.extend([4, 0, 0x41, 0, 0x0b]);
+            } else {
+                code.extend([4, 0, 0x42, 0, 0x0b]);
+            }
+        }
         section(&mut module, 10, &code);
         let mut spec = b"\x0econtractspecv0".to_vec();
         for function in definitions {

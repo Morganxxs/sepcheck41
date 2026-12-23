@@ -943,4 +943,52 @@ mod tests {
         assert!(!TokenRunner::verify_zero_transfer_conservation(10, 11));
         assert!(!TokenRunner::verify_zero_transfer_conservation(1, 0));
     }
+
+    #[test]
+    fn transfer_from_succeeds_at_expiration_ledger_boundary() {
+        let mut state = MockTokenState::new("Native Token", "NTK", 7);
+        state.current_ledger = 100;
+        state.mint("ALICE", 50);
+        TokenRunner::approve(&mut state, "ALICE", "SPENDER", 20, 100, true)
+            .expect("approve should succeed");
+
+        assert_eq!(
+            TokenRunner::transfer_from(&mut state, "SPENDER", "ALICE", "BOB", 10, true),
+            Ok(())
+        );
+        assert_eq!(state.balances.get("ALICE").copied(), Some(40));
+        assert_eq!(state.balances.get("BOB").copied(), Some(10));
+        assert_eq!(
+            state
+                .allowances
+                .get(&("ALICE".to_string(), "SPENDER".to_string()))
+                .map(|entry| entry.amount),
+            Some(10)
+        );
+    }
+
+    #[test]
+    fn transfer_from_rejects_one_ledger_after_expiration_without_mutation() {
+        let mut state = MockTokenState::new("Native Token", "NTK", 7);
+        state.current_ledger = 101;
+        state.mint("ALICE", 50);
+        TokenRunner::approve(&mut state, "ALICE", "SPENDER", 20, 100, true)
+            .expect("approve should succeed");
+
+        let balances_before = state.balances.clone();
+        let allowances_before = state.allowances.clone();
+        let events_before = state.emitted_events.len();
+
+        assert_eq!(
+            TokenRunner::transfer_from(&mut state, "SPENDER", "ALICE", "BOB", 10, true),
+            Err(TokenError::AllowanceExpired {
+                expiration: 100,
+                current: 101,
+            })
+        );
+
+        assert_eq!(state.balances, balances_before);
+        assert_eq!(state.allowances, allowances_before);
+        assert_eq!(state.emitted_events.len(), events_before);
+    }
 }
